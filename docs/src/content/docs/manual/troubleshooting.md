@@ -85,6 +85,7 @@ Rare, but if it happens: the device restarted after an internal fault, and stays
 
 - On the original ESP8266 model, firmware version 2.6.1 and earlier cannot update themselves due to a bug in that version's updater; a broken updater cannot fix itself. Update that device once by hand as described in [Flashing](/smalltv-mod/getting-started/flashing/#after-the-first-flash), and the automatic updater works normally afterwards.
 - A failed update leaves the device running its current version; nothing is lost, and the System tab shows the reason for the failure. Usually pressing "Check for latest" and "Update now" again succeeds on a retry.
+- "Not enough free memory to check while running" (ESP8266): press "Update now" anyway. The device reboots, checks for a newer release before its features take up the memory, and installs one only if it exists. The automatic check does the same on its own, at most once per check interval.
 - The download needs the device's normal internet connection; if WiFi is unstable at the time, wait and try again.
 
 ## Something else

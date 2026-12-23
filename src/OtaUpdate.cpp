@@ -82,10 +82,12 @@ static __attribute__((noinline)) void otaReadRelease(JsonDocument& doc, OtaLates
   }
 }
 
+bool otaCheckHeapReady() { return ESP.getFreeHeap() >= 20000; }
+
 OtaLatest otaCheckLatest(const Settings& s) {
   crashActivity(ACT_OTA_CHECK);
   OtaLatest r;
-  if (ESP.getFreeHeap() < 20000) { r.error = F("low heap"); return r; }
+  if (!otaCheckHeapReady()) { r.error = F("low heap"); r.lowHeap = true; return r; }
 
   String url = F("https://");
   url += F(GH_API_HOST);
@@ -698,14 +700,14 @@ String otaTakeBootResult() {
   return m;
 }
 
-void otaBootUpdate(const Settings& s) {
+bool otaBootUpdate(const Settings& s) {
   LittleFS.remove(OTA_REQ_PATH);            // consume first: one attempt per request
-  if (WiFi.status() != WL_CONNECTED) { otaBootResult(F("no WiFi at boot")); return; }
+  if (WiFi.status() != WL_CONNECTED) { otaBootResult(F("no WiFi at boot")); return false; }
 
   crumb(PH_CHECK);
   OtaLatest r = otaCheckLatest(s);          // re-resolve the asset URL fresh
-  if (!r.ok)    { crumb(PH_NONE); otaBootResult("check failed: " + r.error); return; }
-  if (!r.newer) { crumb(PH_NONE); otaBootResult(F("already up to date (" FW_VERSION ")")); return; }
+  if (!r.ok)    { crumb(PH_NONE); otaBootResult("check failed: " + r.error); return false; }
+  if (!r.newer) { crumb(PH_NONE); otaBootResult(F("already up to date (" FW_VERSION ")")); return true; }
 
   // Every attempt's outcome, not just the last one, built with snprintf into
   // a fixed stack buffer rather than chained String concatenation: these
@@ -728,7 +730,7 @@ void otaBootUpdate(const Settings& s) {
     if (otaDownloadRanged(r.url, rangedErr)) {
       crumb(PH_REBOOT, (uint32_t)verNum(FW_VERSION));
       ESP.restart();
-      return;          // never reached
+      return true;     // never reached
     }
     record("ranged", RANGE_BUF, rangedErr.c_str());
   }
@@ -796,9 +798,9 @@ void otaBootUpdate(const Settings& s) {
       if (ret == HTTP_UPDATE_OK) {
         crumb(PH_REBOOT, (uint32_t)verNum(FW_VERSION));
         ESP.restart();
-        return;        // never reached
+        return true;   // never reached
       }
-      if (ret == HTTP_UPDATE_NO_UPDATES) { crumb(PH_NONE); otaBootResult(F("server reported no update")); return; }
+      if (ret == HTTP_UPDATE_NO_UPDATES) { crumb(PH_NONE); otaBootResult(F("server reported no update")); return true; }
       lastErr = ESPhttpUpdate.getLastErrorString();
       if (lastErr != "connection lost" &&
           !lastErr.startsWith("Update error: ERROR[6]")) {
@@ -810,11 +812,12 @@ void otaBootUpdate(const Settings& s) {
 
   crumb(PH_NONE);
   otaBootResult(String("download failed: ") + errs);
+  return false;
 }
 #else
 bool   otaBootRequested() { return false; }
 bool   otaRequestBootUpdate(const char*) { return false; }
-void   otaBootUpdate(const Settings&) {}
+bool   otaBootUpdate(const Settings&) { return true; }
 String otaTakeBootResult() { return String(); }
 void   otaReportInterrupted(const char*) {}
 #endif

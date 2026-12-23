@@ -349,7 +349,7 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
    <div class="row">
     <div><label>Check every (hours)</label><input id="autoUpdateHours" type="number" min="1" max="168"></div>
    </div>
-   <small class="hint">Runs the same check-and-install as "Update now", on its own schedule — push to GitHub, and the device catches up within this interval. The device reboots if it installs an update. Turn this off to only update by pressing the button above.</small>
+   <small class="hint">Runs the same check-and-install as "Update now", on its own schedule — push to GitHub, and the device catches up within this interval. The device reboots if it installs an update, or if it is too low on memory to check while running. Turn this off to only update by pressing the button above.</small>
   </div>
   <div class="card"><h2>Manual update (OTA)</h2>
    <input id="fw" type="file" accept=".bin">
@@ -776,6 +776,7 @@ function refreshNow(){j('/api/refresh',{method:'POST'}).then(function(){toast('R
 // GitHub self-update
 function checkUpdate(){$('ghMsg').textContent='Checking GitHub...';$('chkBtn').disabled=true;
  j('/api/checkupdate').then(function(u){$('chkBtn').disabled=false;
+  if(u.bootCheck){$('ghMsg').textContent='Not enough free memory to check while running. Press Update now: the device reboots, checks with more memory free, and installs only if there is a newer release.';$('ghUpBtn').disabled=false;return}
   if(!u.ok){$('ghMsg').textContent='Check failed: '+(u.error||'unknown');return}
   if(u.newer){$('ghMsg').innerHTML='Version <b>'+u.latest+'</b> is available (installed '+u.current+').';$('ghUpBtn').disabled=false}
   else{$('ghMsg').textContent='Up to date ('+u.current+').';$('ghUpBtn').disabled=true}
@@ -791,7 +792,7 @@ function selfUpdate(){if(!confirm('Download and flash the latest release from Gi
    j('/api/status').then(function(s){
     if(cur&&s.version&&s.version!==cur){clearInterval(t);$('ghMsg').textContent='Updated to '+s.version+'.';$('chkBtn').disabled=false;return}
     var m=s.updateMsg||'';
-    if(m&&m!=='starting...'&&m!=='updating...'){clearInterval(t);$('ghMsg').textContent='Update failed: '+m;$('chkBtn').disabled=false}
+    if(m&&m!=='starting...'&&m!=='updating...'){clearInterval(t);$('ghMsg').textContent=m.indexOf('already up to date')==0?m:'Update failed: '+m;$('chkBtn').disabled=false}
    }).catch(function(){});
    if(n>100)clearInterval(t);
   },3000);

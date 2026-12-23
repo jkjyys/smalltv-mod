@@ -23,9 +23,18 @@ struct OtaLatest {
   String tag;             // e.g. "v2.1.0"
   String url;             // firmware asset download URL
   String error;           // human-readable reason when ok == false
+  bool   lowHeap = false; // ok == false only because the heap was too low to try
 };
 
 OtaLatest otaCheckLatest(const Settings& s);   // query the GitHub API (blocking)
+
+// Whether otaCheckLatest() would start its TLS handshake right now. The floor
+// stays at 20,000 B on purpose: a handshake takes about 16 KB, and one that
+// leaves the Wi-Fi SDK next to nothing crashes it (exception 29; upstream
+// measured both, see its TlsGate.h). On the ESP8266 a running device idles just
+// above it (20,320-20,408 B seen on 2.9.44/2.9.45, right after a boot too), so
+// a short check is moved to boot instead (webPortalLoop) -- not forced through.
+bool otaCheckHeapReady();
 
 // Run the update (blocking). Returns "" once the download starts and the device is
 // about to reboot into the new image; otherwise a human-readable error.
@@ -37,8 +46,9 @@ String otaUpdateFromGitHub(const Settings& s);
 // so they survive the reboot.
 bool   otaBootRequested();                     // a boot update is queued
 bool   otaRequestBootUpdate(const char* tag);  // queue it (false if storage write failed)
-void   otaBootUpdate(const Settings& s);       // consume the request; reboots on success
-String otaTakeBootResult();                    // last boot attempt's error, "" if none
+bool   otaBootUpdate(const Settings& s);       // consume the request; reboots on success. Returns
+                                               // true when there was nothing newer, false on failure
+String otaTakeBootResult();                    // last boot attempt's outcome, "" if none
 
 // Call once early in setup(), right after LittleFS is mounted and before the
 // web portal starts. If the previous boot's update was cut off by a reset
