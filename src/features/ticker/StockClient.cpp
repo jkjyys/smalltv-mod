@@ -788,6 +788,7 @@ static bool fetchUrl(const Settings& s, const String& url, ParseKind kind, Stock
   bool cash = (kind == PARSE_CASH_QUOTE || kind == PARSE_CASH_CHART);
   bool finnhub = (kind == PARSE_FINNHUB);
   bool binance = (kind == PARSE_BINANCE || kind == PARSE_BINANCE_KLINES);
+  bool yahoo   = (kind == PARSE_YAHOO);
 
   std::unique_ptr<NetClient> client;
   if (https) {
@@ -809,12 +810,19 @@ static bool fetchUrl(const Settings& s, const String& url, ParseKind kind, Stock
     //    (rxBuf+1024 contiguous), so a too-small buffer just fails the
     //    connection cleanly (dbgLastHttpCode goes negative) and the caller
     //    retries with the known-good 5120B/13500B pair on the very next tick.
-    //  - Yahoo / GitHub / webhook: forced to the cheap static-RSA suites, so
-    //    those handshakes stay as light as the old BASIC build.
+    //  - Yahoo: same branch as finnhub.io / fapi.binance.com. Since December 2026
+    //    Yahoo refuses every static-RSA suite (handshake failure, alert 40) and
+    //    accepts only ECDHE with AES-GCM or ChaCha20, so the cheap list below made
+    //    every Yahoo fetch fail to connect (dbgLastHttpCode -1). It does honor
+    //    MFLN, so the small trial buffer works for it too. Same diagnosis upstream:
+    //    giovi321/smalltv-mod#239.
+    //  - GitHub / webhook: forced to the cheap static-RSA suites, so those
+    //    handshakes stay as light as the old BASIC build
+    //    (raw.githubusercontent.com still accepts them).
     if (cash) {
       if (platformMaxFreeBlock() < 16000) { d.dbgLastHttpCode = -1000; return false; }   // largest contiguous block, not total
       client.reset(platformMakeSecureClient(512, &g_cashSession, 512, /*cheapCiphers=*/false));
-    } else if (finnhub || binance) {
+    } else if (finnhub || binance || yahoo) {
       // 13500 for the full 5120B buffer was lowered from the original 16000:
       // months of /api/status samples never once showed a crash from
       // attempting this handshake, just repeated skips whenever maxblk sat in
@@ -829,7 +837,7 @@ static bool fetchUrl(const Settings& s, const String& url, ParseKind kind, Stock
       client.reset(platformMakeSecureClient(rxBuf, nullptr, 512, /*cheapCiphers=*/false));
     } else {
       // raw.githubusercontent.com sends a ~4 KB cert record and won't negotiate
-      // MFLN, so it needs a bigger receive buffer than Yahoo's small records.
+      // MFLN, so it needs a bigger receive buffer than the webhook's.
       uint16_t rx = (kind == PARSE_GITHUB) ? GH_QUOTES_RXBUF : 2048;
       if (ESP.getFreeHeap() < (uint32_t)rx + 12000) { d.dbgLastHttpCode = -1000; return false; }
       client.reset(platformMakeSecureClient(rx, nullptr, 512, /*cheapCiphers=*/true));
@@ -953,7 +961,9 @@ static bool stepSymbol(const Settings& s, StockData& d) {
     }
     if (g_fetchPhase == 0 || g_fetchPhase == 1) {
       const char* host = (g_fetchPhase == 0) ? YAHOO_CHART_HOST1 : YAHOO_CHART_HOST2;
-      if (!fetchUrl(s, buildYahooUrl(s, host, d.symbol), PARSE_YAHOO, d)) {
+      // Small trial buffer first, the proven one on the mirror retry (same
+      // reasoning as the Finnhub/Binance branches below).
+      if (!fetchUrl(s, buildYahooUrl(s, host, d.symbol), PARSE_YAHOO, d, /*trySmallBuf=*/g_fetchPhase == 0)) {
         if (g_fetchPhase == 0) { g_fetchPhase = 1; return false; }   // transient drop: retry the mirror next tick
         d.error = true;
         return true;
@@ -1090,7 +1100,7 @@ void fxService(const Settings& s) {
   if ((int32_t)(millis() - g_fxNextMs) < 0) return;
   g_fxNextMs = millis() + 30UL * 60UL * 1000UL;   // 30 min — a spot rate doesn't need to be fresher
 
-  if (!fetchUrl(s, buildYahooUrl(s, YAHOO_CHART_HOST1, "KRW=X"), PARSE_YAHOO, g_fx))
+  if (!fetchUrl(s, buildYahooUrl(s, YAHOO_CHART_HOST1, "KRW=X"), PARSE_YAHOO, g_fx, /*trySmallBuf=*/true))
     fetchUrl(s, buildYahooUrl(s, YAHOO_CHART_HOST2, "KRW=X"), PARSE_YAHOO, g_fx);   // one mirror retry, same tick's worth of budget as a symbol gets
 }
 
