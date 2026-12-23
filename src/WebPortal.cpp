@@ -34,6 +34,10 @@ static bool             g_autoCheckedOnce = false;
 // Wait a bit after boot before the first periodic check so it doesn't compete
 // with the initial WiFi/data fetch for heap and airtime.
 static const uint32_t   AUTO_UPDATE_FIRST_DELAY_MS = 5UL * 60UL * 1000UL;
+// A due check waits this long for enough free heap before it goes ahead anyway
+// (and so moves to a reboot, see webPortalLoop): the heap hovers around the
+// check's floor, so a moment that fits usually comes by itself.
+static const uint32_t   AUTO_UPDATE_HEAP_WAIT_MS = 10UL * 60UL * 1000UL;
 
 static void scheduleReboot(uint32_t inMs) {
   g_reboot = true;
@@ -321,6 +325,9 @@ static void handleCheckUpdate() {
   o["latest"] = r.tag;
   o["newer"] = r.newer;
   if (!r.ok) o["error"] = r.error;
+#if defined(SMALLTV_ESP8266)
+  if (r.lowHeap) o["bootCheck"] = true;   // "Update now" can still do it, at boot
+#endif
   sendJson(doc);
 }
 
@@ -456,20 +463,17 @@ void webPortalLoop() {
   // it reuses that exact check-then-install flow below (and its ESP8266
   // boot-queue / ESP32 in-place split) with no separate code path of its own.
   if (S->autoUpdateEnabled && !g_selfUpdate) {
-    uint32_t nowMs = millis();
-    if (!g_autoCheckedOnce) {
-      if (nowMs >= AUTO_UPDATE_FIRST_DELAY_MS) {
-        g_autoCheckedOnce = true;
-        g_lastAutoCheckMs = nowMs;
-        g_selfUpdate = true;
-        g_selfUpdateAuto = true;
-        g_autoFirstAfterBoot = true;
-      }
-    } else if (nowMs - g_lastAutoCheckMs >= (uint32_t)S->autoUpdateHours * 3600UL * 1000UL) {
+    const uint32_t nowMs = millis();
+    const bool     first = !g_autoCheckedOnce;
+    const uint32_t since = first ? nowMs : nowMs - g_lastAutoCheckMs;
+    const uint32_t due   = first ? AUTO_UPDATE_FIRST_DELAY_MS
+                                 : (uint32_t)S->autoUpdateHours * 3600UL * 1000UL;
+    if (since >= due && (otaCheckHeapReady() || since - due >= AUTO_UPDATE_HEAP_WAIT_MS)) {
+      g_autoCheckedOnce = true;
       g_lastAutoCheckMs = nowMs;
       g_selfUpdate = true;
       g_selfUpdateAuto = true;
-      g_autoFirstAfterBoot = false;
+      g_autoFirstAfterBoot = first;
     }
   }
 
@@ -484,7 +488,25 @@ void webPortalLoop() {
     // download for the next boot (otaBootUpdate in setup(), ~45 KB free) and
     // reboot. A failure there lands back in g_updateMsg via otaTakeBootResult.
     OtaLatest r = otaCheckLatest(*S);
-    if (!r.ok)         g_updateMsg = "check failed: " + r.error;
+    if (r.lowHeap && isAuto && g_autoFirstAfterBoot) {
+      // Never reboot for heap from this slot: it fires minutes into every boot,
+      // so a device that stays low would reboot every few minutes, forever. The
+      // regular every-N-hours check below may, at most once per interval. Keep
+      // whatever the boot-time attempt reported.
+      if (!g_updateMsg.length()) g_updateMsg = "check failed: " + r.error;
+    }
+    else if (r.lowHeap) {
+      // Not enough heap to ask GitHub while everything is running. The boot-time
+      // updater asks again itself, with ~45 KB free, and installs only if the
+      // release is newer, so hand it the whole job.
+      if (otaRequestBootUpdate("check")) {
+        g_updateMsg = "updating...";
+        scheduleReboot(400);
+      } else {
+        g_updateMsg = F("could not queue update (storage error)");
+      }
+    }
+    else if (!r.ok)    g_updateMsg = "check failed: " + r.error;
     else if (!r.newer) g_updateMsg = "already up to date (" FW_VERSION ")";
     else if (isAuto && g_autoFirstAfterBoot && !otaAutoAttemptAllowed(r.tag)) {
       // Loop guard (see OtaUpdate.h): this release already failed to install

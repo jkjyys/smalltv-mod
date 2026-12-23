@@ -297,8 +297,9 @@ void setup() {
   if (otaPending) {
     Serial.println("[boot] github update");
     gfxBoot("SmallTV", "updating...");
-    otaBootUpdate(g_settings);
-    gfxBoot("SmallTV", "update failed");   // still here -> failed; details in the web UI
+    // Still here -> nothing installed: either there was nothing newer (a check
+    // moved to boot for its heap) or it failed. Details in the web UI.
+    gfxBoot("SmallTV", otaBootUpdate(g_settings) ? "up to date" : "update failed");
     delay(1200);
     netStartMdns();
     if (!g_safeMode || wgNeedsClock(g_settings)) clockReapply(g_settings);
