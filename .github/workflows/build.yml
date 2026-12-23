@@ -85,10 +85,33 @@ jobs:
             ~/.platformio
             ~/.cache/pip
             .pio-build-cache
-          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}-${{ env.PIO_CACHE_SCOPE }}
+          # The key prefix names the PlatformIO pin below: a ~/.platformio/penv
+          # cached under another core version would keep that version (the ESP32
+          # platform only reinstalls a package whose version doesn't fit).
+          key: pio-6.2.0-${{ runner.os }}-${{ hashFiles('platformio.ini') }}-${{ env.PIO_CACHE_SCOPE }}
+
+      # Pinned, and the pin has to reach TWO cores (ported from upstream
+      # giovi321/smalltv-mod's build.yml). smalltv_c2 carries a custom_sdkconfig,
+      # so the pioarduino ESP32 platform rebuilds the ESP-IDF libraries and then
+      # re-runs the Arduino compile as a child `pio run` from its own venv at
+      # ~/.platformio/penv, with its own core: the PyPI package `pioarduino`,
+      # installed through uv, which honours UV_CONSTRAINT.
+      #
+      # The two cores must report the same version. PlatformIO keeps a checksum
+      # in .pio/build/project.checksum that includes the core's version, and a
+      # run that finds a different one deletes ALL of .pio/build. Unpinned, the
+      # runner got platformio 6.2.0 and the penv pioarduino 6.2.2, so the
+      # smalltv_c2 child run deleted the smalltv image built before it and every
+      # pull_request build failed its "smalltv failed to build" check.
+      - name: Pin PlatformIO and the pioarduino core for every pip and uv in this job
+        run: |
+          echo 'platformio==6.2.0' >  "${{ runner.temp }}/pio-constraints.txt"
+          echo 'pioarduino==6.2.0' >> "${{ runner.temp }}/pio-constraints.txt"
+          echo "PIP_CONSTRAINT=${{ runner.temp }}/pio-constraints.txt" >> "$GITHUB_ENV"
+          echo "UV_CONSTRAINT=${{ runner.temp }}/pio-constraints.txt" >> "$GITHUB_ENV"
 
       - name: Install PlatformIO
-        run: pip install --upgrade platformio
+        run: pip install platformio==6.2.0
 
       # Each target builds independently instead of one `pio run -e a -e b ...`
       # call, because smalltv_c2 currently fails in this environment on its own
